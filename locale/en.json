@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session isolation",
+    "description": "Gives each new top-level conversation its own folder under the isolation root (default: ~/dsh-sessions), named after the conversation title. The initial folder is 新会话-<short session id>; when a title is generated or renamed, the folder follows and gets a numeric suffix on name collisions. Resuming a conversation returns to its folder. Forks, subagents, side conversations and rewinds keep their inherited working directory, and existing sessions are not moved. A hidden marker file .dsh-session-isolation.json is written inside each managed folder; do not delete it. Disabling the plugin leaves all folders and files untouched, and new conversations return to the shared project directory. Set config.root to an absolute path to choose another isolation root."
+  }
+}
