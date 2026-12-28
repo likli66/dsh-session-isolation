@@ -255,6 +255,23 @@ export function apply(ctx, config) {
   }
 
   /**
+   * Publish a new local working directory without losing the execution host
+   * selected on DSH 0.4+. `workingDirectory/change` without `host` would
+   * switch tool calls back to the local machine, so carry the selection
+   * forward explicitly. Older hosts do not expose `host(session)`.
+   */
+  const publishWorkingDirectory = (session, cwd) => {
+    const host = typeof ctx.workingDirectory.host === 'function'
+      ? ctx.workingDirectory.host(session)
+      : undefined
+    if (host) {
+      session.append('workspace-root/change', { cwd, host: { id: host.id, cwd: host.cwd } })
+    } else {
+      session.append('workspace-root/change', { cwd })
+    }
+  }
+
+  /**
    * Bring one already-managed session folder in line with its current title.
    * Caller holds the per-session lock. Never throws for filesystem failures:
    * the conversation must remain usable even when a rename is temporarily
@@ -305,7 +322,7 @@ export function apply(ctx, config) {
     // Publish the new path first. If the log rejects the event, put the folder
     // back so the projection never points at a path that does not exist.
     try {
-      session.append('workspace-root/change', { cwd: target })
+      publishWorkingDirectory(session, target)
     } catch (error) {
       try {
         await runGate(() => fs.rename(target, fromDir))
@@ -372,7 +389,7 @@ export function apply(ctx, config) {
       }
 
       try {
-        session.append('workspace-root/change', { cwd: dir })
+        publishWorkingDirectory(session, dir)
       } catch (error) {
         warn(`could not switch session "${session.id}" to its folder "${dir}"`, error)
         await fs.rm(path.join(dir, MARKER_FILE), { force: true }).catch(() => {})
@@ -400,8 +417,8 @@ export function apply(ctx, config) {
         return
       }
       if (!isDirectChild(root, wd)) return
-      const marker = await readMarker(wd)
-      if (!marker || marker.sessionId !== session.id) return
+      // reconcileManaged re-reads and validates the marker itself, so a
+      // resume needs only one marker read rather than an extra check here.
       await reconcileManaged(session)
     })
   }

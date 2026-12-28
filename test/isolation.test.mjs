@@ -50,6 +50,7 @@ async function createHarness(t, { root, defaultDir = DEFAULT_PROJECT } = {}) {
   const listeners = new Map()
   const warnings = []
   const states = new WeakMap()
+  const hosts = new WeakMap()
   const titles = new WeakMap()
   const cleanups = []
 
@@ -58,6 +59,9 @@ async function createHarness(t, { root, defaultDir = DEFAULT_PROJECT } = {}) {
     workingDirectory: {
       get(session) {
         return states.has(session) ? states.get(session) : (session.header.cwd ?? defaultDir)
+      },
+      host(session) {
+        return hosts.get(session)
       },
     },
     sessionTitle: {
@@ -101,7 +105,11 @@ async function createHarness(t, { root, defaultDir = DEFAULT_PROJECT } = {}) {
           if (session.failAppendTypes.has(type)) throw new Error(`append rejected: ${type}`)
           const event = { type, data }
           events.push(event)
-          if (type === 'workspace-root/change') states.set(session, data.cwd)
+          if (type === 'workspace-root/change') {
+            states.set(session, data.cwd)
+            if (data.host) hosts.set(session, data.host)
+            else hosts.delete(session)
+          }
           return [event]
         },
       }
@@ -112,6 +120,13 @@ async function createHarness(t, { root, defaultDir = DEFAULT_PROJECT } = {}) {
     },
     setCwd(session, cwd) {
       states.set(session, cwd)
+    },
+    getHost(session) {
+      return hosts.get(session)
+    },
+    setHost(session, host) {
+      if (host) hosts.set(session, host)
+      else hosts.delete(session)
     },
     setTitleSilently(session, title) {
       titles.set(session, title)
@@ -282,6 +297,27 @@ test('a title set while the folder is being created is applied before startup se
   assert.equal(h.warnings.length, 0)
 })
 
+test('a title rename preserves the selected non-local execution host on DSH 0.4+', async (t) => {
+  const h = await createHarness(t)
+  const session = h.newSession({ id: 'session-remote01-0000-0000-0000-000000000001' })
+  await h.createAgent(session, 'startup')
+
+  const remote = { id: 'remote-dev', cwd: '/srv/workspace' }
+  h.setHost(session, remote)
+  await h.title(session, '远程主机上的会话')
+  await h.access(session)
+
+  const renamed = path.join(h.root, '远程主机上的会话')
+  assert.equal(h.getCwd(session), renamed)
+  assert.deepEqual(h.getHost(session), remote, 'publishing a local rename must not switch back to the local host')
+  assert.deepEqual(session.events.at(-1), {
+    type: 'workspace-root/change',
+    data: { cwd: renamed, host: remote },
+  })
+  assert.equal(await exists(renamed), true)
+  assert.equal(h.warnings.length, 0)
+})
+
 test('title changes are skipped when title is empty; the placeholder stays', async (t) => {
   const h = await createHarness(t)
   const session = h.newSession({ id: 'session-emptyti-0000-0000-0000-000000000001' })
@@ -442,6 +478,28 @@ test('resume returns to the existing folder without another move or event', asyn
   assert.equal(h.warnings.length, 0)
 })
 
+test('resume validates the ownership marker with a single read', async (t) => {
+  const h = await createHarness(t)
+  const session = h.newSession({ id: 'session-resume03-0000-0000-0000-000000000001' })
+  await h.createAgent(session, 'startup')
+  await h.title(session, '只读一次标记')
+  await h.access(session)
+  const marker = path.join(h.root, '只读一次标记', MARKER_FILE)
+
+  let markerReads = 0
+  const originalReadFile = fs.readFile
+  fs.readFile = async (file, ...rest) => {
+    if (String(file) === marker) markerReads++
+    return await originalReadFile.call(fs, file, ...rest)
+  }
+  try {
+    await h.createAgent(session, 'resume')
+  } finally {
+    fs.readFile = originalReadFile
+  }
+  assert.equal(markerReads, 1, 'resume should read the marker once, inside reconcileManaged')
+})
+
 test('resume applies a title that changed while the conversation was closed', async (t) => {
   const h = await createHarness(t)
   const session = h.newSession({ id: 'session-resume02-0000-0000-0000-000000000001' })
@@ -568,6 +626,9 @@ test('a temporarily blocked rename keeps the old folder and succeeds on retry', 
     // The automatic retry (1s) succeeds without another title event.
     const target = path.join(h.root, '重试后生效')
     await waitFor(() => h.getCwd(session) === target, { timeout: 5000, label: 'retry rename' })
+    // The path is published just before the marker title is written; wait for
+    // the in-flight reconcile (and its marker write) to settle before reading.
+    await h.access(session)
     assert.equal(await exists(placeholder), false)
     assert.equal((await readJson(path.join(target, MARKER_FILE))).title, '重试后生效')
     assert.equal(session.events.length, 2)
@@ -662,7 +723,7 @@ test('disposal clears pending retry timers', async (t) => {
   const placeholder = h.getCwd(session)
 
   const originalRename = fs.rename
-  fs.rename = async (from) => {
+  fs.rename = async (from, to) => {
     if (path.resolve(from) === path.resolve(placeholder)) {
       const error = new Error('simulated busy')
       error.code = 'EBUSY'
@@ -688,4 +749,14 @@ test('the default isolation root is a portable per-user folder, not a drive root
   assert.equal(DEFAULT_ROOT, path.join(os.homedir(), 'dsh-sessions'))
   assert.equal(path.isAbsolute(DEFAULT_ROOT), true)
   assert.notEqual(path.parse(DEFAULT_ROOT).root, DEFAULT_ROOT)
+})
+
+test('the package manifest and README declare the same DSH engine range', async () => {
+  const root = path.join(HERE, '..')
+  const pkg = await readJson(path.join(root, 'package.json'))
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/)
+  assert.equal(pkg.engines.dsh, pkg.dsh.engines.dsh)
+  assert.match(pkg.engines.dsh, /^>=\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)? <\d+\.\d+\.\d+-0$/)
+  const readme = await fs.readFile(path.join(root, 'README.md'), 'utf8')
+  assert.equal(readme.split(pkg.engines.dsh).length - 1, 2, 'README should state the DSH range in both languages')
 })

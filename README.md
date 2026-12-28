@@ -31,7 +31,7 @@
 
 ## 安装
 
-需要 DSH `>=0.3.0-rc.5 <0.4.0-0` 和 Node.js `>=22`。插件只有 GitHub 源码分发，无需构建，安装后即可使用。
+需要 DSH `>=0.4.0-rc.1 <0.5.0-0` 和 Node.js `>=22`。插件只有 GitHub 源码分发，无需构建，安装后即可使用。仍在使用 DSH 0.3.x 的用户请安装 [v1.0.0](https://github.com/likli66/dsh-session-isolation/releases/tag/v1.0.0)。
 
 ### 命令行（Web / CLI）
 
@@ -111,6 +111,7 @@ dsh plugin --profile web add ./dsh-session-isolation
 - Windows 上如果文件夹被占用（例如对话里的终端或后台进程正把该目录当作当前目录），改名会失败。插件保留旧文件夹和旧路径，并自动重试：1、3、8、20、45、90 秒（最多 6 次）；标题再变化或下次恢复对话时也会重新尝试，直到成功。其余文件（含标记）不受影响。
 - 只在同一卷内 `rename`（隔离根目录的直接子文件夹之间），不跨盘移动数据，不复制、不删除会话文件。
 - 所有数据都在本机；插件不联网，不调用模型，不新增系统提示词，不增加模型请求。唯一的会话记录改动是一条 `workspace-root/change` 事件（与核心切换工作目录用的是同一种事件），它会让模型上下文的当前工作目录跟着更新；不额外插入对话消息。
+- 如果会话在 DSH 0.4+ 中已切换到非本地执行主机，标题改名只更新本机隔离目录的记录，并保留当前选中的主机，不会把工具调用切回本机。
 - 仅适用于宿主端（Host），不包含网页端界面组件；在插件列表里能看到名称、说明和图标。
 - 非法配置（非绝对路径或是文件系统根）会在加载时记录警告并停用插件；目录不可写或改名失败只记录警告，不会让新对话创建失败。
 
@@ -129,6 +130,7 @@ node --test test/isolation.test.mjs
 - `locale/zh.json`、`locale/en.json` — 插件管理里的名称与说明
 - `icon.svg` — 原创文件夹 + 锁图标（36×36，透明底）
 - `test/isolation.test.mjs` — 单元测试
+- `CHANGELOG.md` — 版本更新记录
 - `LICENSE` — MIT
 
 ## License
@@ -154,7 +156,7 @@ Subagents, side conversations, rewinds, forks and sessions created before the pl
 
 ### Install
 
-Requires DSH `>=0.3.0-rc.5 <0.4.0-0` and Node.js `>=22`.
+Requires DSH `>=0.4.0-rc.1 <0.5.0-0` and Node.js `>=22`. If you are still on DSH 0.3.x, install [v1.0.0](https://github.com/likli66/dsh-session-isolation/releases/tag/v1.0.0).
 
 ```sh
 dsh plugin --profile web add github:likli66/dsh-session-isolation
@@ -182,6 +184,7 @@ The default root is `~/dsh-sessions` (`%USERPROFILE%\dsh-sessions` on Windows). 
 - Each managed folder holds a `.dsh-session-isolation.json` marker that ties it to one session. Do not delete or edit it — without it the folder is treated as user-owned and stops following the title.
 - Renames stay inside the isolation root and never copy or delete session files. If a rename is blocked (for example by a Windows file lock), the old folder and path are kept and the rename is retried after 1, 3, 8, 20, 45 and 90 seconds, and again on later title changes or when the conversation is resumed.
 - No network access, no model calls, no system-prompt additions. The only session-record change is a `workspace-root/change` event, the same mechanism the core uses to switch working directories.
+- If DSH 0.4+ has switched a session to a non-local execution host, title renames still update the local isolation record but preserve the selected host, so tool calls are not moved back to the local machine.
 - Host-only: there is no web UI component. The plugin appears with a name, description and icon in the plugin list.
 
 ### Development
